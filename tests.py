@@ -2615,8 +2615,13 @@ class FollowHeadsetTest(unittest.TestCase):
         def value(self):
             return self.v
 
+        enabled = True
+
+        def setEnabled(self, enabled):
+            self.enabled = enabled
+
         def isEnabled(self):
-            return True
+            return self.enabled
 
     def _window(self, game=50, live=128):
         window = mock.MagicMock()
@@ -2626,6 +2631,7 @@ class FollowHeadsetTest(unittest.TestCase):
         window._live_balance = live
         window._live_missed = False
         window._status_worker.generation = 0
+        window._active_eq_settles_at = 0.0
         return window
 
     def test_balance_follows_the_headset_buttons(self):
@@ -2678,6 +2684,8 @@ class FollowHeadsetTest(unittest.TestCase):
         with mock.patch.object(gui.QMetaObject, "invokeMethod") as invoke:
             gui.A50Window._trigger_async_status(window)
             invoke.assert_not_called()
+            # Back on screen, the first poll reads the status too.
+            window._status_worker.read_status_next.assert_called_once_with()
             window.windowHandle.return_value.isExposed.return_value = True
             gui.A50Window._trigger_async_status(window)
             invoke.assert_called_once()
@@ -2697,7 +2705,28 @@ class FollowHeadsetTest(unittest.TestCase):
         worker.reconnected = mock.MagicMock()
         for _ in range(worker.STATUS_EVERY):
             worker.refresh()
-        device.reopen.assert_called_once_with()
+        # At the first failure, then on the status poll only.
+        self.assertEqual(device.reopen.call_count, 2)
+
+    def test_active_eq_is_not_followed_while_a_synced_one_settles(self):
+        import time
+        window = self._window()
+        window._active_eq_settles_at = time.monotonic() + 10  # Sync just wrote it
+        gui.A50Window._on_live_values(window, None, 1, 0)
+        window.eq.follow_active_eq.assert_not_called()
+        window._active_eq_settles_at = 0.0
+        gui.A50Window._on_live_values(window, None, 1, 0)
+        window.eq.follow_active_eq.assert_called_once_with(1)
+
+    def test_balance_whose_first_read_failed_is_enabled_by_a_poll(self):
+        window = self._window(live=None)
+        window.sld_balance.setEnabled(False)
+        window._synced = {}
+        gui.A50Window._on_live_values(window, 255, None, 0)
+        self.assertTrue(window.sld_balance.isEnabled())
+        self.assertEqual(window.sld_balance.value(), 100)
+        self.assertEqual(window._synced["balance"], 100)
+        window._show_balance.assert_called_with(100)
 
     def test_failed_read_changes_nothing(self):
         window = self._window()
