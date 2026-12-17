@@ -151,6 +151,9 @@ class A50Window(QMainWindow):
         # The live balance as last read: the headset buttons changed it when a
         # poll reads another value (see _on_live_values).
         self._live_balance: int | None = None
+        # A change of the live balance came while the slider had an unsynced
+        # edit: the slider catches up once that edit is gone.
+        self._live_missed = False
         # A poll was asked of the worker and hasn't answered yet.
         self._poll_pending = False
         # The device is shared between the main UI thread, the EQ widget,
@@ -398,6 +401,7 @@ class A50Window(QMainWindow):
                     # discard, the widget's own re-match is all there is.
                     with self._device_lock:
                         self.eq.reload_under_lock(safe(self.device.get_active_eq_preset))
+                        self._status_worker.generation += 1
                 # Importing a preset means using it: load the first one into
                 # the selected EQ slot, pending until synced.
                 self.eq.load_into_selected_slot(imported[0])
@@ -572,6 +576,8 @@ class A50Window(QMainWindow):
                 self.eq.reload_under_lock(active)
                 balance = safe(self.device.get_balance)
                 self._live_balance = balance
+                self._live_missed = False
+                self._status_worker.generation += 1
                 gate = safe(self.device.get_noise_gate_mode)
                 alert = safe(self.device.get_alert_volume)
                 slider_values = {
@@ -633,7 +639,9 @@ class A50Window(QMainWindow):
 
         Skipped while the last poll hasn't answered: a slow one, or a burst of
         writes holding the lock, must not leave polls queued behind it."""
-        if self._poll_pending:
+        handle = self.windowHandle()
+        # Not exposed: minimized, which Wayland never reports as a state change.
+        if self._poll_pending or handle is None or not handle.isExposed():
             return
         self._poll_pending = True
         QMetaObject.invokeMethod(
@@ -645,18 +653,25 @@ class A50Window(QMainWindow):
         """Slot called by the worker thread when a status poll completes."""
         self._update_status_display(status, battery)
 
-    def _on_live_values(self, balance, active):
+    def _on_live_values(self, balance, active, generation):
         """Follow the balance and the active EQ the headset buttons changed,
         in controls without unsynced edits (issue #16).
 
         The slider follows a change of the live balance, not a difference
         from it: Sync writes the default balance, which can leave the live
-        one where the buttons put it, and the slider must not jump back."""
+        one where the buttons put it, and the slider must not jump back.
+        A change seen while the slider had an unsynced edit is followed once
+        that edit is gone. A poll taken before a Sync or a reload is dropped."""
         self._poll_pending = False
-        if balance is not None and balance != self._live_balance:
+        if generation != self._status_worker.generation:
+            return
+        if balance is not None:
+            changed = balance != self._live_balance or self._live_missed
             self._live_balance = balance
-            if (self.sld_balance.isEnabled()
-                    and self.sld_balance.value() == self._synced.get("balance")):
+            clean = (self.sld_balance.isEnabled()
+                     and self.sld_balance.value() == self._synced.get("balance"))
+            self._live_missed = changed and not clean
+            if changed and clean:
                 game = game_percent(balance)
                 self._loading = True
                 try:
@@ -727,6 +742,7 @@ class A50Window(QMainWindow):
         QApplication.processEvents()
         try:
             with self._device_lock:
+                self._status_worker.generation += 1
                 # 1. Simple scalar settings (balance, gate, alert, sliders).
                 # The slider shows the live balance (get_balance), which the
                 # headset buttons change; write the default balance only when
@@ -736,6 +752,7 @@ class A50Window(QMainWindow):
                 game = self.sld_balance.value()
                 if self.sld_balance.isEnabled() and game != self._synced.get("balance"):
                     self.device.set_default_balance(balance_from_game_percent(game))
+                    self._live_missed = False  # the live balance follows the default
                 gate_mode = self.cmb_gate.currentData()
                 if self.cmb_gate.isEnabled() and gate_mode is not None:
                     self.device.set_noise_gate_mode(gate_mode)
@@ -769,6 +786,8 @@ class A50Window(QMainWindow):
     def changeEvent(self, event):
         # The poll follows the headset buttons, so it keeps going while the
         # window can be seen, focused or not, and stops only when minimized.
+        # Wayland never reports that state: _trigger_async_status also skips
+        # polls while the window is not exposed.
         if event.type() == QEvent.Type.WindowStateChange:
             if self.isMinimized():
                 self.refresh_timer.stop()

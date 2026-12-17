@@ -2571,7 +2571,7 @@ class FollowHeadsetTest(unittest.TestCase):
         worker.liveValuesReady = mock.MagicMock()
         worker.reconnected = mock.MagicMock()
         worker.refresh()
-        worker.liveValuesReady.emit.assert_called_once_with(113, None)
+        worker.liveValuesReady.emit.assert_called_once_with(113, None, 0)
         device.reopen.assert_not_called()
 
     def test_worker_reads_the_slow_status_every_few_polls(self):
@@ -2601,7 +2601,7 @@ class FollowHeadsetTest(unittest.TestCase):
             gui.A50Window._trigger_async_status(window)
             self.assertEqual(invoke.call_count, 1)
             window.sld_balance.isEnabled.return_value = False
-            gui.A50Window._on_live_values(window, None, None)  # the poll answered
+            gui.A50Window._on_live_values(window, None, None, 0)  # the poll answered
             gui.A50Window._trigger_async_status(window)
             self.assertEqual(invoke.call_count, 2)
 
@@ -2624,11 +2624,13 @@ class FollowHeadsetTest(unittest.TestCase):
         window.sld_balance = self._Slider(game)
         window._synced = {"balance": game}
         window._live_balance = live
+        window._live_missed = False
+        window._status_worker.generation = 0
         return window
 
     def test_balance_follows_the_headset_buttons(self):
         window = self._window()
-        gui.A50Window._on_live_values(window, 255, None)  # game button to the end
+        gui.A50Window._on_live_values(window, 255, None, 0)  # game button to the end
         self.assertEqual(window.sld_balance.value(), 100)
         # Read from the device: Sync has nothing to write.
         self.assertEqual(window._synced["balance"], 100)
@@ -2638,19 +2640,68 @@ class FollowHeadsetTest(unittest.TestCase):
     def test_unsynced_balance_is_left_alone(self):
         window = self._window()
         window.sld_balance.setValue(20)  # moved by the user, not synced
-        gui.A50Window._on_live_values(window, 0, None)
+        gui.A50Window._on_live_values(window, 0, None, 0)
         self.assertEqual(window.sld_balance.value(), 20)
         self.assertEqual(window._synced["balance"], 50)
 
     def test_slider_does_not_jump_back_after_sync(self):
         # Sync wrote the default balance; the live one stayed at 128.
         window = self._window(game=20, live=128)
-        gui.A50Window._on_live_values(window, 128, None)
+        gui.A50Window._on_live_values(window, 128, None, 0)
         self.assertEqual(window.sld_balance.value(), 20)
+
+    def test_balance_missed_during_an_edit_is_followed_once_it_is_gone(self):
+        window = self._window()
+        window.sld_balance.setValue(20)  # moved by the user, not synced
+        gui.A50Window._on_live_values(window, 255, None, 0)  # buttons meanwhile
+        self.assertEqual(window.sld_balance.value(), 20)
+        window.sld_balance.setValue(50)  # back to the synced value
+        gui.A50Window._on_live_values(window, 255, None, 0)  # same live value
+        self.assertEqual(window.sld_balance.value(), 100)
+        self.assertEqual(window._synced["balance"], 100)
+        self.assertFalse(window._live_missed)
+
+    def test_poll_taken_before_a_sync_or_reload_is_dropped(self):
+        window = self._window()
+        window._poll_pending = True
+        window._status_worker.generation = 1  # Sync or reload since the poll
+        gui.A50Window._on_live_values(window, 255, 1, 0)
+        self.assertFalse(window._poll_pending)
+        self.assertEqual(window.sld_balance.value(), 50)
+        self.assertEqual(window._live_balance, 128)
+        window.eq.follow_active_eq.assert_not_called()
+
+    def test_no_poll_while_the_window_is_not_exposed(self):
+        window = mock.MagicMock()
+        window._poll_pending = False
+        window.windowHandle.return_value.isExposed.return_value = False
+        with mock.patch.object(gui.QMetaObject, "invokeMethod") as invoke:
+            gui.A50Window._trigger_async_status(window)
+            invoke.assert_not_called()
+            window.windowHandle.return_value.isExposed.return_value = True
+            gui.A50Window._trigger_async_status(window)
+            invoke.assert_called_once()
+
+    def test_worker_reopens_on_status_polls_only(self):
+        import threading
+
+        import status_worker
+        from vendor.eh_fifty import DeviceNotConnected
+        device = mock.MagicMock()
+        device.get_balance.side_effect = DeviceNotConnected()  # base absent
+        device.reopen.return_value = False
+        worker = status_worker.StatusWorker.__new__(status_worker.StatusWorker)
+        worker._device, worker._lock, worker._polls = device, threading.RLock(), 1
+        worker.statusReady = mock.MagicMock()
+        worker.liveValuesReady = mock.MagicMock()
+        worker.reconnected = mock.MagicMock()
+        for _ in range(worker.STATUS_EVERY):
+            worker.refresh()
+        device.reopen.assert_called_once_with()
 
     def test_failed_read_changes_nothing(self):
         window = self._window()
-        gui.A50Window._on_live_values(window, None, None)
+        gui.A50Window._on_live_values(window, None, None, 0)
         self.assertEqual(window.sld_balance.value(), 50)
         self.assertEqual(window._live_balance, 128)
         window.eq.follow_active_eq.assert_called_once_with(None)
