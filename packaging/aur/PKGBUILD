@@ -1,7 +1,7 @@
 # Maintainer: manuacl <manu dot acl at gmail dot com>
 
 pkgname=astro-a50-gui
-pkgver=0.7.0
+pkgver=0.7.1
 pkgrel=1
 pkgdesc="Qt GUI to configure the Astro A50 Gen 4 wireless headset (EQ, balance, mic, noise gate)"
 arch=('any')
@@ -9,7 +9,7 @@ url="https://github.com/manuacl/astro-a50-gui"
 license=('GPL-3.0-or-later' 'MIT' 'ISC')
 depends=('python' 'python-pyqt6' 'python-pyusb' 'qt6-svg')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('95e3012c621fbf56454ae9056998b1786cc8d872a5adf086f3f24612f8154a87')
+sha256sums=('dcddbb8e18e9f9a99f910472d6c3dd710594319e706f5d090fef0412d12dc958')
 
 check() {
   cd "$pkgname-$pkgver"
