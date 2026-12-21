@@ -563,6 +563,9 @@ class A50Window(QMainWindow):
         else:
             self.btn_save.setText(t("btn_save_synced"))
             self.btn_save.setStyleSheet(self._SYNC_STYLE_SYNCED)
+        # Refresh drops what isn't saved: it says so while there is any.
+        if hasattr(self, "btn_refresh"):
+            self.btn_refresh.setText(t("btn_discard") if dirty else t("btn_refresh"))
 
     def _controls(self) -> dict:
         """Each enabled settings control's value (a failed read disables it)."""

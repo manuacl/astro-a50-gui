@@ -2281,6 +2281,15 @@ class SweepRegressionTest(unittest.TestCase):
             gui.A50Window._on_save(window)
         self._assert_sync(window, orange=False)
 
+    def test_refresh_says_it_discards_while_something_is_unsaved(self):
+        window = mock.MagicMock()
+        window._has_unsynced.return_value = True
+        gui.A50Window._apply_sync_style(window)
+        window.btn_refresh.setText.assert_called_with(gui.t("btn_discard"))
+        window._has_unsynced.return_value = False
+        gui.A50Window._apply_sync_style(window)
+        window.btn_refresh.setText.assert_called_with(gui.t("btn_refresh"))
+
     def test_sync_button_keeps_its_height_in_both_states(self):
         # A 1px border in one style only made the whole window shift by 2px
         # each time Sync changed state.
