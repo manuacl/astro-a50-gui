@@ -20,8 +20,8 @@ built on top of the [eh-fifty](https://github.com/tdryer/eh-fifty) library.
   - Delete via the trash icon next to the combo
   - Persisted to `$XDG_CONFIG_HOME/astro-a50-gui/user-templates.json`
 - **Live mode**, like Astro Command Center: every change plays on the headset
-  at once; **Synchroniser le dispositif** saves it so it survives a power-off
-  (the button is orange while there are unsaved changes), and **Actualiser**
+  at once; **Enregistrer** saves it so it survives a power-off
+  (the button is orange while there are unsaved changes), and **Rafraîchir**
   puts the saved values back.
 - KDE menu entry installation
 - Base station / headset firmware info dialog
@@ -134,7 +134,7 @@ a JSON library on disk; only their *content* gets pushed to a slot.
 
 - **Radio buttons** (EQ 1/2/3) select which slot the bargraph displays. The
   headset plays it at once; it becomes the saved *active* preset on the next
-  **Synchroniser**.
+  **Enregistrer**.
 - **Combo box** assigns a template to a slot. Builtins are immutable
   (headset icon). User presets show a star icon and a trash button which is
   invisible (opacity 0) on builtins.
@@ -154,12 +154,13 @@ a JSON library on disk; only their *content* gets pushed to a slot.
   as a new user template; the headset plays it, the next sync saves it. Neither
   button calls `save_values()`: it would also save every other change live
   mode played.
-- **Synchroniser le dispositif** (action bar): saves what the headset plays.
+- **Enregistrer** (action bar): saves what the headset plays.
   It writes what live mode hasn't played yet, the **visible state** of every
   pending slot (the bargraph values, edits and all) and the active-slot radio,
   then calls `save_values()` so it persists across reboots. Turns orange when
   there is anything unsaved.
-- **Actualiser** (action bar): with unsaved changes, puts the saved values
+- **Rafraîchir** (action bar), labelled **Annuler les changements** while
+  anything is unsaved: with unsaved changes, puts the saved values
   back on the headset first, as power-cycling it would, then reloads. User
   presets created or redefined since the last sync go back too: a preset
   created is removed, one redefined takes its previous definition.
