@@ -274,6 +274,10 @@ class EqTemplatesWidget(QGroupBox):
             for slot in self.template_combos
         )
 
+    def live_state(self) -> tuple:
+        """What live mode plays: the radio picked and each slot as shown."""
+        return self._selected_slot, [self._shown_state(slot) for slot in self.template_combos]
+
     def apply_live_under_lock(self) -> bool:
         """Live mode, like Command Center: play on the headset each slot as it
         is shown, and the radio picked, without saving them (Sync saves).

@@ -2917,14 +2917,48 @@ class LiveModeTest(unittest.TestCase):
         window.eq.restore_saved_under_lock.assert_called_once_with()
         window.reload_all.assert_called_once_with()
 
-    def test_refresh_without_unsaved_changes_only_reloads(self):
+    def test_refresh_without_unsaved_changes_writes_nothing(self):
         window = self._window(applied={"alert": 30}, shown={})
+        window._synced = {"alert": 30}
+        gui.A50Window._on_refresh(window)
+        window.device.set_alert_volume.assert_not_called()
+        window.eq.restore_saved_under_lock.assert_called_once_with()  # writes only what differs
+        window.reload_all.assert_called_once_with()
+
+    def test_refresh_restores_a_change_moved_back_before_it_played_back(self):
+        # Alert 30 -> 60 played, moved back to 30, Refresh before it played:
+        # nothing shows as unsaved, but the headset still plays 60.
+        window = self._window(applied={"alert": 60}, shown={"alert": 30})
         window._synced = {"alert": 30}
         window._has_unsynced.return_value = False
         gui.A50Window._on_refresh(window)
-        window.device.set_alert_volume.assert_not_called()
-        window.eq.restore_saved_under_lock.assert_not_called()
-        window.reload_all.assert_called_once_with()
+        window.device.set_alert_volume.assert_called_once_with(30)
+
+    def test_sync_writes_again_what_the_base_may_have_dropped(self):
+        # Live mode played 60, then the base came back with the saved 30.
+        window = self._window(applied={"alert": 60}, shown={"alert": 60})
+        window._synced = {"alert": 30}
+        with mock.patch.object(gui, "QApplication"):
+            gui.A50Window._on_save(window)
+        window.device.set_alert_volume.assert_called_once_with(60)
+        window.device.save_values.assert_called_once_with()
+
+    def test_a_failed_live_write_is_not_retried_until_something_changes(self):
+        window = self._window(applied={}, shown={})
+        window.eq.apply_live_under_lock.side_effect = AssertionError("bad freq")
+        window._live_state.return_value = "shown"
+        gui.A50Window._apply_live(window)
+        self.assertEqual(window._live_failed, "shown")
+        window._poll_pending = True
+        window._status_worker.generation = 0
+        window._active_eq_settles_at = 0.0
+        window._live_timer.isActive.return_value = False
+        window.eq.has_live_changes.return_value = True
+        gui.A50Window._on_live_values(window, None, None, 0)
+        window._live_timer.start.assert_not_called()
+        window._live_state.return_value = "edited"
+        gui.A50Window._on_live_values(window, None, None, 0)
+        window._live_timer.start.assert_called_once_with()
 
     def test_saved_values_are_what_sync_compares_with(self):
         window = mock.MagicMock()

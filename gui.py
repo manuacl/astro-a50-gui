@@ -158,6 +158,9 @@ class A50Window(QMainWindow):
         # The same values as the headset plays them: live mode writes a change
         # at once, and Sync saves it (issue #16).
         self._applied: dict = {}
+        # What was shown when a live write failed: the polls don't retry it
+        # until something changes (see _apply_live).
+        self._live_failed = None
         # The live balance as last read: the headset buttons changed it when a
         # poll reads another value (see _on_live_values).
         self._live_balance: int | None = None
@@ -590,8 +593,16 @@ class A50Window(QMainWindow):
         try:
             with self._device_lock:
                 self._write_live()
+            self._live_failed = None
         except Exception as e:
+            # A write the device refuses would otherwise be sent again on
+            # every poll: the polls retry it once something changes.
+            self._live_failed = self._live_state()
             self.statusBar().showMessage(t("err_live", error=e), 5000)
+
+    def _live_state(self):
+        """What live mode plays: the settings controls and the EQ, as shown."""
+        return self._controls(), self.eq.live_state()
 
     def _write_live(self):
         """Write each control the headset doesn't play as shown yet, and the
@@ -620,17 +631,20 @@ class A50Window(QMainWindow):
 
     def _on_refresh(self):
         """Refresh, which drops unsaved changes like Command Center's Revert:
-        live mode plays them on the headset, so the saved values go back first."""
-        if self._has_unsynced():
-            self._live_timer.stop()
-            try:
-                with self._device_lock:
-                    for key, value in self._synced.items():
-                        if self._applied.get(key) != value:
-                            self._write_control(key, value)
-                    self.eq.restore_saved_under_lock()
-            except Exception as e:
-                QMessageBox.warning(self, t("err_title"), t("err_revert", error=e))
+        live mode plays them on the headset, so the saved values go back first.
+        Always checked, not only while Sync is due: a change moved back before
+        live mode played it back still plays on the headset. Only what differs
+        from the saved values is written."""
+        self._live_timer.stop()
+        try:
+            with self._device_lock:
+                for key, value in self._synced.items():
+                    if value is not None and self._applied.get(key) != value:
+                        self._write_control(key, value)
+                        self._applied[key] = value
+                self.eq.restore_saved_under_lock()
+        except Exception as e:
+            QMessageBox.warning(self, t("err_title"), t("err_revert", error=e))
         self.reload_all()
 
     def reload_all(self):
@@ -788,7 +802,8 @@ class A50Window(QMainWindow):
             self.eq.follow_active_eq(active)
         # EQ edits are checked here rather than signalled: on every poll, and
         # played once they have been still for one.
-        if not self._live_timer.isActive() and self.eq.has_live_changes():
+        if (not self._live_timer.isActive() and self.eq.has_live_changes()
+                and self._live_state() != self._live_failed):
             self._live_timer.start()
         self._apply_sync_style()
 
@@ -857,6 +872,12 @@ class A50Window(QMainWindow):
                 # waiting for it, then the EQ presets, then save it all. Only a
                 # control the headset doesn't play as shown is written, so a
                 # balance of 113 set with the buttons isn't rewritten as 112.
+                # What differs from the saved values is written again: the
+                # base may have dropped what live mode played (a power cycle
+                # brings the saved values back) without the app noticing.
+                for key, value in self._controls().items():
+                    if value != self._synced.get(key):
+                        self._applied.pop(key, None)
                 self._write_live()
                 self.eq.push_pending_to_device()
                 self._active_eq_settles_at = time.monotonic() + self.ACTIVE_EQ_SETTLE_S
