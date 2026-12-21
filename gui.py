@@ -126,9 +126,12 @@ class A50Window(QMainWindow):
     # Short enough to follow the headset buttons (balance, active EQ) as
     # they are pressed: those two reads take about 100 ms (see StatusWorker).
     REFRESH_INTERVAL_MS = 250
-    # The base applies a new active EQ about 0.5 s after Sync writes it; polls
+    # The base applies a new active EQ about 0.5 s after it is written; polls
     # until then still read the old slot, and must not move the radio back.
     ACTIVE_EQ_SETTLE_S = 1.0
+    # Live mode plays a change once the control has been still this long, so
+    # a slider being dragged doesn't flood the base.
+    LIVE_DELAY_MS = 150
 
     _SYNC_STYLE_DIRTY = (
         "QPushButton { background-color: #FF9800; color: white; "
@@ -152,6 +155,12 @@ class A50Window(QMainWindow):
         # The settings controls' values as last read from or written to the
         # device: Sync is due while they differ (see _controls).
         self._synced: dict = {}
+        # The same values as the headset plays them: live mode writes a change
+        # at once, and Sync saves it (issue #16).
+        self._applied: dict = {}
+        # What was shown when a live write failed: the polls don't retry it
+        # until something changes (see _apply_live).
+        self._live_failed = None
         # The live balance as last read: the headset buttons changed it when a
         # poll reads another value (see _on_live_values).
         self._live_balance: int | None = None
@@ -204,6 +213,10 @@ class A50Window(QMainWindow):
         self.refresh_timer = QTimer(self)
         self.refresh_timer.timeout.connect(self._trigger_async_status)
         self.refresh_timer.start(self.REFRESH_INTERVAL_MS)
+        self._live_timer = QTimer(self)
+        self._live_timer.setSingleShot(True)
+        self._live_timer.setInterval(self.LIVE_DELAY_MS)
+        self._live_timer.timeout.connect(self._apply_live)
 
         self.reload_all()
 
@@ -529,7 +542,7 @@ class A50Window(QMainWindow):
     def _build_action_buttons(self):
         row = QHBoxLayout()
         self.btn_refresh = QPushButton(t("btn_refresh"))
-        self.btn_refresh.clicked.connect(self.reload_all)
+        self.btn_refresh.clicked.connect(self._on_refresh)
         row.addWidget(self.btn_refresh)
         row.addStretch(1)
         self.btn_save = QPushButton(t("btn_save"))
@@ -572,6 +585,67 @@ class A50Window(QMainWindow):
     def _settings_changed(self):
         if not self._loading:
             self._apply_sync_style()
+            self._live_timer.start()
+
+    def _apply_live(self):
+        """Live mode, like Command Center: play each change on the headset
+        right away, without saving it; Sync saves it (issue #16)."""
+        try:
+            with self._device_lock:
+                self._write_live()
+            self._live_failed = None
+        except Exception as e:
+            # A write the device refuses would otherwise be sent again on
+            # every poll: the polls retry it once something changes.
+            self._live_failed = self._live_state()
+            self.statusBar().showMessage(t("err_live", error=e), 5000)
+
+    def _live_state(self):
+        """What live mode plays: the settings controls and the EQ, as shown."""
+        return self._controls(), self.eq.live_state()
+
+    def _write_live(self):
+        """Write each control the headset doesn't play as shown yet, and the
+        EQ. Caller must hold the device lock."""
+        self._live_timer.stop()
+        # A poll taken before these writes would undo them (see _on_live_values).
+        self._status_worker.generation += 1
+        for key, value in self._controls().items():
+            if value is not None and self._applied.get(key) != value:
+                self._write_control(key, value)
+                self._applied[key] = value
+        if self.eq.apply_live_under_lock():
+            self._active_eq_settles_at = time.monotonic() + self.ACTIVE_EQ_SETTLE_S
+
+    def _write_control(self, key, value):
+        """Caller must hold the device lock."""
+        if key == "balance":
+            self.device.set_default_balance(balance_from_game_percent(value))
+            self._live_missed = False  # the live balance follows the default
+        elif key == "gate":
+            self.device.set_noise_gate_mode(value)
+        elif key == "alert":
+            self.device.set_alert_volume(value)
+        else:
+            self.device.set_slider_value(key, value)
+
+    def _on_refresh(self):
+        """Refresh, which drops unsaved changes like Command Center's Revert:
+        live mode plays them on the headset, so the saved values go back first.
+        Always checked, not only while Sync is due: a change moved back before
+        live mode played it back still plays on the headset. Only what differs
+        from the saved values is written."""
+        self._live_timer.stop()
+        try:
+            with self._device_lock:
+                for key, value in self._synced.items():
+                    if value is not None and self._applied.get(key) != value:
+                        self._write_control(key, value)
+                        self._applied[key] = value
+                self.eq.restore_saved_under_lock()
+        except Exception as e:
+            QMessageBox.warning(self, t("err_title"), t("err_revert", error=e))
+        self.reload_all()
 
     def reload_all(self):
         self._loading = True
@@ -590,6 +664,7 @@ class A50Window(QMainWindow):
                     st: safe(lambda st=st: self.device.get_slider_value(st))
                     for st in self.slider_widgets
                 }
+                saved = self._read_saved(balance)
 
             # A control whose read failed is disabled, like the sliders below,
             # so Sync never writes a default that was never loaded.
@@ -626,8 +701,30 @@ class A50Window(QMainWindow):
             self.statusBar().showMessage(t("msg_loaded"), 2000)
         finally:
             self._loading = False
-        self._synced = self._controls()
+        self._applied = self._controls()
+        self._synced = {
+            key: value if saved.get(key) is None else saved[key]
+            for key, value in self._applied.items()
+        }
         self._apply_sync_style()
+
+    def _read_saved(self, balance) -> dict:
+        """The values saved on the base (read with saved=True), for Sync to
+        compare with: a change live mode played, even before a restart, shows
+        as unsaved. None where unreadable, or for the balance once the headset
+        buttons moved it away from the default: that isn't for Sync to save.
+        Caller must hold the device lock."""
+        saved = {
+            "gate": safe(lambda: self.device.get_noise_gate_mode(saved=True)),
+            "alert": safe(lambda: self.device.get_alert_volume(saved=True)),
+        }
+        for st in self.slider_widgets:
+            saved[st] = safe(lambda st=st: self.device.get_slider_value(st, saved=True))
+        saved_default = safe(lambda: self.device.get_default_balance(saved=True))
+        if (saved_default is not None and balance is not None
+                and balance == safe(self.device.get_default_balance)):
+            saved["balance"] = game_percent(saved_default)
+        return saved
 
     def _on_eq_dirty_changed(self, _is_dirty: bool):
         if not self._loading:
@@ -671,19 +768,23 @@ class A50Window(QMainWindow):
         The slider follows a change of the live balance, not a difference
         from it: Sync writes the default balance, which can leave the live
         one where the buttons put it, and the slider must not jump back.
-        A change seen while the slider had an unsynced edit is followed once
-        that edit is gone. A poll taken before a Sync or a reload is dropped."""
+        A change seen while the slider had an edit live mode hasn't played yet
+        is followed once it has. A poll taken before a write or a reload is
+        dropped."""
         self._poll_pending = False
         if generation != self._status_worker.generation:
             return
         if balance is not None:
             changed = balance != self._live_balance or self._live_missed
             self._live_balance = balance
-            # A disabled slider (its first read failed) has no edit to keep.
+            # A disabled slider (its first read failed) has no edit to keep;
+            # an enabled one, none once live mode played what it shows.
             clean = (not self.sld_balance.isEnabled()
-                     or self.sld_balance.value() == self._synced.get("balance"))
+                     or (not self._live_timer.isActive()
+                         and self.sld_balance.value() == self._applied.get("balance")))
             self._live_missed = changed and not clean
             if changed and clean:
+                was_saved = self._applied.get("balance") == self._synced.get("balance")
                 game = game_percent(balance)
                 self._loading = True
                 try:
@@ -692,10 +793,18 @@ class A50Window(QMainWindow):
                 finally:
                     self._loading = False
                 self._show_balance(game)  # setValue is silent when unchanged
-                # Read from the device, like reload_all: nothing for Sync to write.
-                self._synced["balance"] = game
+                # The headset plays it already: nothing for live mode to write,
+                # and nothing for Sync either, unless an unsaved change was there.
+                self._applied["balance"] = game
+                if was_saved:
+                    self._synced["balance"] = game
         if time.monotonic() >= self._active_eq_settles_at:
             self.eq.follow_active_eq(active)
+        # EQ edits are checked here rather than signalled: on every poll, and
+        # played once they have been still for one.
+        if (not self._live_timer.isActive() and self.eq.has_live_changes()
+                and self._live_state() != self._live_failed):
+            self._live_timer.start()
         self._apply_sync_style()
 
     def _on_reconnected(self):
@@ -750,7 +859,8 @@ class A50Window(QMainWindow):
         self._settings_changed()
 
     def _on_save(self):
-        """Push the whole UI state to the device and persist with save_values()."""
+        """Sync: save what the headset plays, live mode's changes included,
+        with save_values()."""
         self.btn_save.setEnabled(False)
         self.btn_save.setText(t("btn_save_busy"))
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
@@ -758,25 +868,17 @@ class A50Window(QMainWindow):
         try:
             with self._device_lock:
                 self._status_worker.generation += 1
-                # 1. Simple scalar settings (balance, gate, alert, sliders).
-                # The slider shows the live balance (get_balance), which the
-                # headset buttons change; write the default balance only when
-                # the user moved the slider, so Sync never persists a button
-                # adjustment as the power-on default. Compared in percent, so a
+                # Live mode already played each change: write what is still
+                # waiting for it, then the EQ presets, then save it all. Only a
+                # control the headset doesn't play as shown is written, so a
                 # balance of 113 set with the buttons isn't rewritten as 112.
-                game = self.sld_balance.value()
-                if self.sld_balance.isEnabled() and game != self._synced.get("balance"):
-                    self.device.set_default_balance(balance_from_game_percent(game))
-                    self._live_missed = False  # the live balance follows the default
-                gate_mode = self.cmb_gate.currentData()
-                if self.cmb_gate.isEnabled() and gate_mode is not None:
-                    self.device.set_noise_gate_mode(gate_mode)
-                if self.sld_alert.isEnabled():
-                    self.device.set_alert_volume(self.sld_alert.value())
-                for st, (sld, _) in self.slider_widgets.items():
-                    if sld.isEnabled():
-                        self.device.set_slider_value(st, sld.value())
-                # 2. EQ template assignments + active-slot radio
+                # What differs from the saved values is written again: the
+                # base may have dropped what live mode played (a power cycle
+                # brings the saved values back) without the app noticing.
+                for key, value in self._controls().items():
+                    if value != self._synced.get(key):
+                        self._applied.pop(key, None)
+                self._write_live()
                 self.eq.push_pending_to_device()
                 self._active_eq_settles_at = time.monotonic() + self.ACTIVE_EQ_SETTLE_S
                 self.device.save_values()
@@ -813,6 +915,10 @@ class A50Window(QMainWindow):
         super().changeEvent(event)
 
     def closeEvent(self, event):
+        # A change still waiting to play is played, not dropped; like every
+        # change live mode played, it stays unsaved.
+        if self._live_timer.isActive():
+            self._apply_live()
         self.refresh_timer.stop()
         self._status_thread.quit()
         self._status_thread.wait(2000)
