@@ -639,9 +639,17 @@ class A50Window(QMainWindow):
         try:
             with self._device_lock:
                 for key, value in self._synced.items():
-                    if value is not None and self._applied.get(key) != value:
+                    if (key != "balance" and value is not None
+                            and self._applied.get(key) != value):
                         self._write_control(key, value)
                         self._applied[key] = value
+                # Not _synced's balance: once the headset buttons moved it,
+                # that is the live balance, not the saved default.
+                saved_default = safe(lambda: self.device.get_default_balance(saved=True))
+                if (saved_default is not None
+                        and safe(self.device.get_default_balance) != saved_default):
+                    self.device.set_default_balance(saved_default)
+                    self._live_missed = False  # the live balance follows the default
                 self.eq.restore_saved_under_lock()
         except Exception as e:
             QMessageBox.warning(self, t("err_title"), t("err_revert", error=e))

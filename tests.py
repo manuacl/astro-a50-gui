@@ -684,9 +684,12 @@ class EqWidgetPushPendingTest(unittest.TestCase):
         self.assertEqual(widget._slot_device[1]["gain"], [5, 7, 4, 6, 5])
 
 
-def _reload_widget(device_data: dict[int, dict | None], *, user_templates: dict | None = None):
+def _reload_widget(device_data: dict[int, dict | None], *, user_templates: dict | None = None,
+                   played: dict[int, dict] | None = None):
     """An EQ widget without Qt whose device answers with `device_data`
-    (None: that slot's read fails), for reload_under_lock and what follows."""
+    (None: that slot's read fails), for reload_under_lock and what follows.
+    `played`: slots the headset plays unsaved, else it plays what is saved."""
+    played = played or {}
     widget = EqTemplatesWidget.__new__(EqTemplatesWidget)
     widget._slot_bw_edits = {1: {}, 2: {}, 3: {}}
     widget._slot_device = {1: None, 2: None, 3: None}
@@ -706,19 +709,19 @@ def _reload_widget(device_data: dict[int, dict | None], *, user_templates: dict 
     widget._emit_dirty_if_changed = lambda: None
     widget.device = mock.MagicMock()
 
-    def get_name(slot):
-        return device_data[slot]["name"]
+    def get_name(slot, saved=False):
+        return (device_data[slot] if saved else played.get(slot, device_data[slot]))["name"]
 
     def get_gain(slot):
         obj = mock.MagicMock()
-        obj.gain = device_data[slot]["gain"]
+        obj.saved_gain = device_data[slot]["gain"]
+        obj.gain = played.get(slot, device_data[slot])["gain"]
         return obj
 
     def get_fb(slot, band):
         obj = mock.MagicMock()
-        freq, bw = device_data[slot]["bands"][band]
-        obj.center_freq = freq
-        obj.bandwidth = bw
+        obj.saved_center_freq, obj.saved_bandwidth = device_data[slot]["bands"][band]
+        obj.center_freq, obj.bandwidth = played.get(slot, device_data[slot])["bands"][band]
         return obj
 
     widget.device.get_eq_preset_name.side_effect = get_name
@@ -2960,6 +2963,15 @@ class LiveModeTest(unittest.TestCase):
         gui.A50Window._on_live_values(window, None, None, 0)
         window._live_timer.start.assert_called_once_with()
 
+    def test_refresh_puts_back_the_saved_default_balance_not_the_live_one(self):
+        # Saved default 128; the buttons moved the live balance, which _synced
+        # took; the slider then wrote a default of 64.
+        window = self._window(applied={"balance": 25}, shown={})
+        window._synced = {"balance": 70}
+        window.device.get_default_balance.side_effect = lambda saved=False: 128 if saved else 64
+        gui.A50Window._on_refresh(window)
+        window.device.set_default_balance.assert_called_once_with(128)
+
     def test_saved_values_are_what_sync_compares_with(self):
         window = mock.MagicMock()
         window.slider_widgets = {}
@@ -3007,6 +3019,33 @@ class LiveModeTest(unittest.TestCase):
         self.assertEqual((widget._slot_live[2], widget._live_active_eq), (b, 2))
         self.assertFalse(widget.has_live_changes())
         self.assertFalse(widget.apply_live_under_lock())  # the slot already active
+
+    def _media(self, **changes):
+        media = templates._EQ_TEMPLATES["MEDIA"]
+        data = {"name": "MEDIA", "gain": list(media["gain"]), "bands": dict(media["bands"])}
+        return {**data, **changes}
+
+    def test_eq_played_unsaved_shows_as_unsaved_after_a_reload(self):
+        saved = self._media()
+        played = self._media(gain=[g + 1 if g < 7 else g - 1 for g in saved["gain"]])
+        widget = _reload_widget({s: dict(saved) for s in (1, 2, 3)}, played={1: played})
+        widget.reload_under_lock(active_eq_preset=1)
+        self.assertEqual(widget._slot_device[1]["gain"], saved["gain"])  # the baseline is saved
+        self.assertEqual(widget._slot_live[1]["gain"], played["gain"])
+        self.assertTrue(widget.has_pending())  # Sync is due
+        self.assertFalse(widget.has_live_changes())  # live mode leaves it playing
+        self.assertFalse(widget._slot_pending[2])
+        widget.restore_saved_under_lock()  # Refresh drops it
+        widget.device.set_eq_preset_gain.assert_called_once_with(1, saved["gain"])
+
+    def test_eq_preset_picked_live_and_unsaved_is_shown_after_a_reload(self):
+        pro = templates._EQ_TEMPLATES["PRO"]
+        played = {"name": "PRO", "gain": list(pro["gain"]), "bands": dict(pro["bands"])}
+        widget = _reload_widget({s: self._media() for s in (1, 2, 3)}, played={2: played})
+        widget.reload_under_lock(active_eq_preset=1)
+        self.assertEqual(widget.template_combos[2].currentData(), "PRO")
+        self.assertTrue(widget.has_pending())
+        self.assertFalse(widget.has_live_changes())
 
     def test_eq_restore_puts_back_the_saved_slots_and_active_slot(self):
         a, b = {"name": "A", "gain": [0] * 5, "bands": {}}, {"name": "B", "gain": [1] * 5, "bands": {}}
