@@ -167,9 +167,9 @@ once and a power-off brings back what was saved. A control has to be still
 for 150 ms before it plays, so a drag doesn't flood the base; EQ edits are
 checked on every status poll and played the same way. Sync compares with the
 values saved on the base (`saved=True` reads), so a change played before a
-restart still shows as unsaved. eh-fifty can't read the *saved* EQ slots or
-active slot, only what plays, so for the EQ the app keeps what it last saved:
-an EQ change played and left unsaved before a restart shows as saved.
+restart still shows as unsaved, EQ slots included. Only the active EQ slot has
+no saved read: a slot made active and left unsaved before a restart shows as
+saved.
 
 ### Sync semantics for modified presets
 

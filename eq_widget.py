@@ -218,14 +218,17 @@ class EqTemplatesWidget(QGroupBox):
         """
         self._loading = True
         try:
+            played = {}
             for slot in self.template_combos:
-                data = self._read_slot(slot)
+                data, played[slot] = self._read_slot(slot)
                 self._slot_device[slot] = data
                 self._slot_bands[slot] = [] if data is None else _values(data)
                 self._slot_bw_edits[slot] = {}
                 self._slot_pending[slot].clear()
                 self._slot_live[slot] = self._saved_state(slot)
             self._rematch()
+            for slot, live in played.items():
+                self._show_played(slot, live)
             self._device_active_eq = active_eq_preset
             self._live_active_eq = active_eq_preset
             if active_eq_preset is not None and active_eq_preset in self.template_radios:
@@ -236,6 +239,32 @@ class EqTemplatesWidget(QGroupBox):
         finally:
             self._loading = False
         self._emit_dirty_if_changed()
+
+    def _show_played(self, slot: int, live: dict | None) -> None:
+        """The headset plays other values than the saved ones (live mode, left
+        unsaved before a restart or a reload): show those, unsaved, so Sync
+        saves them and Refresh drops them."""
+        if live is None or self._slot_device[slot] is None:
+            return
+        state = _written_state(live["name"], _values(live), _bandwidths(live))
+        if state == self._saved_state(slot):
+            return
+        if live["name"] != self._slot_device[slot]["name"]:
+            combo = self.template_combos[slot]
+            idx = combo.findData(live["name"])
+            if idx < 0:
+                # Played under a name the library doesn't hold: no entry shows
+                # it, and its values under the saved name would rename the slot
+                # on the next live write. Taken as saved, as before.
+                return
+            was_blocked = combo.blockSignals(True)
+            combo.setCurrentIndex(idx)
+            combo.blockSignals(was_blocked)
+        self._slot_live[slot] = state
+        self._slot_bands[slot] = _values(live)
+        self._slot_bw_edits[slot] = _bandwidths(live)
+        self._slot_pending[slot] = {1, 2, 3, 4, 5}
+        self._update_modified(slot)
 
     def follow_active_eq(self, active_eq_preset: int | None) -> None:
         """The headset buttons made another EQ slot active: check its radio.
@@ -795,18 +824,29 @@ class EqTemplatesWidget(QGroupBox):
 
     # ------------------------------------------------------ device reads
 
-    def _read_slot(self, slot: int) -> dict | None:
-        """Caller must hold ``self._device_lock``."""
+    def _read_slot(self, slot: int) -> tuple[dict | None, dict | None]:
+        """The slot as saved on the base, and as the headset plays it: live
+        mode writes without saving. (None, None) if a read fails.
+
+        Caller must hold ``self._device_lock``."""
         try:
-            name = self.device.get_eq_preset_name(slot)
-            gain = self.device.get_eq_preset_gain(slot).gain
-            bands = {}
-            for b in (1, 2, 3, 4, 5):
-                fb = self.device.get_eq_preset_freq_and_bw(slot, b)
-                bands[b] = (fb.center_freq, fb.bandwidth)
+            gain = self.device.get_eq_preset_gain(slot)
+            fbs = [self.device.get_eq_preset_freq_and_bw(slot, b) for b in (1, 2, 3, 4, 5)]
+            saved = {
+                "name": self.device.get_eq_preset_name(slot, saved=True),
+                "gain": gain.saved_gain,
+                "bands": {b: (fb.saved_center_freq, fb.saved_bandwidth)
+                          for b, fb in enumerate(fbs, start=1)},
+            }
+            played = {
+                "name": self.device.get_eq_preset_name(slot),
+                "gain": gain.gain,
+                "bands": {b: (fb.center_freq, fb.bandwidth)
+                          for b, fb in enumerate(fbs, start=1)},
+            }
         except Exception:
-            return None
-        return {"name": name, "gain": gain, "bands": bands}
+            return None, None
+        return saved, played
 
     # ------------------------------------------------------ helpers
 
