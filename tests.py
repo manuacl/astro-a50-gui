@@ -3047,6 +3047,16 @@ class LiveModeTest(unittest.TestCase):
         self.assertTrue(widget.has_pending())
         self.assertFalse(widget.has_live_changes())
 
+    def test_eq_played_under_an_unknown_name_is_taken_as_saved(self):
+        played = self._media(name="Custom B", gain=[0, 0, 0, 0, 0])
+        widget = _reload_widget({s: self._media() for s in (1, 2, 3)}, played={2: played})
+        widget.reload_under_lock(active_eq_preset=1)
+        self.assertEqual(widget.template_combos[2].currentData(), "MEDIA")
+        self.assertFalse(widget._slot_pending[2])
+        self.assertFalse(widget.has_live_changes())  # nothing renames the slot
+        widget.apply_live_under_lock()
+        widget.device.set_eq_preset_name.assert_not_called()
+
     def test_eq_restore_puts_back_the_saved_slots_and_active_slot(self):
         a, b = {"name": "A", "gain": [0] * 5, "bands": {}}, {"name": "B", "gain": [1] * 5, "bands": {}}
         widget = self._eq(live={1: a, 2: b, 3: a}, shown={}, saved={1: a, 2: a, 3: None},

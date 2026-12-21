@@ -247,16 +247,20 @@ class EqTemplatesWidget(QGroupBox):
         if live is None or self._slot_device[slot] is None:
             return
         state = _written_state(live["name"], _values(live), _bandwidths(live))
-        self._slot_live[slot] = state
         if state == self._saved_state(slot):
             return
         if live["name"] != self._slot_device[slot]["name"]:
             combo = self.template_combos[slot]
-            idx = combo.findData(self._match_template(live) or live["name"])
-            if idx >= 0:
-                was_blocked = combo.blockSignals(True)
-                combo.setCurrentIndex(idx)
-                combo.blockSignals(was_blocked)
+            idx = combo.findData(live["name"])
+            if idx < 0:
+                # Played under a name the library doesn't hold: no entry shows
+                # it, and its values under the saved name would rename the slot
+                # on the next live write. Taken as saved, as before.
+                return
+            was_blocked = combo.blockSignals(True)
+            combo.setCurrentIndex(idx)
+            combo.blockSignals(was_blocked)
+        self._slot_live[slot] = state
         self._slot_bands[slot] = _values(live)
         self._slot_bw_edits[slot] = _bandwidths(live)
         self._slot_pending[slot] = {1, 2, 3, 4, 5}
