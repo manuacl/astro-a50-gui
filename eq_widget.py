@@ -107,6 +107,9 @@ class EqTemplatesWidget(QGroupBox):
         self._loading = False
 
         self._user_templates: dict[str, dict] = _load_user_templates()
+        # User presets created or redefined since the last Sync, with their
+        # previous definition (None: new): Refresh puts those back.
+        self._library_backup: dict[str, dict | None] = {}
         self._device_templates: dict[int, str | None] = {1: None, 2: None, 3: None}
         self._slot_bands: dict[int, list[tuple[int, int]]] = {1: [], 2: [], 3: []}
         # Bandwidths of bands 2-4 set in the advanced settings; any other
@@ -332,6 +335,25 @@ class EqTemplatesWidget(QGroupBox):
                 self._write_slot(slot, saved)
                 self._slot_live[slot] = saved
         self._play_active(self._device_active_eq)
+        self._restore_library()
+
+    def _restore_library(self) -> None:
+        """Put back the presets created or redefined since the last Sync: the
+        base goes back to its saved values, and a preset redefined after them
+        would show them as edits nothing can sync."""
+        if not self._library_backup:
+            return
+        for name, previous in self._library_backup.items():
+            if previous is None:
+                self._user_templates.pop(name, None)
+            else:
+                self._user_templates[name] = previous
+        self._library_backup.clear()
+        _save_user_templates(self._user_templates)
+
+    def library_saved(self) -> None:
+        """Sync saved the base: the presets created or redefined since are kept."""
+        self._library_backup.clear()
 
     def _play_active(self, slot: int | None) -> bool:
         """Make the headset play this slot, if it isn't already. True when it
@@ -606,9 +628,10 @@ class EqTemplatesWidget(QGroupBox):
             gain, new_bands = state["gain"], state["bands"]
             # Device first: a write it refuses leaves library, disk and combos
             # untouched instead of holding a preset that can never be pushed.
+            # Played, not saved: save_values() would also save every change
+            # live mode played elsewhere, behind Sync's back. Sync saves it.
             with self._device_lock:
                 self._write_slot(slot, state)
-                self.device.save_values()
             self._slot_live[slot] = state
         except Exception as e:
             QApplication.restoreOverrideCursor()
@@ -617,11 +640,15 @@ class EqTemplatesWidget(QGroupBox):
             QMessageBox.warning(self, t("err_title"),
                                 t("err_template_apply", error=repr(e) if not str(e) else e))
             return
-        self._slot_device[slot] = {"name": name, "gain": gain, "bands": new_bands}
-        self._slot_pending[slot].clear()
+        self._library_backup.setdefault(name, self._user_templates.get(name))
         self._user_templates[name] = {"gain": list(gain), "bands": new_bands}
+        # The slot shows the preset, unsaved on the base until Sync, like a
+        # preset picked in its combo.
+        self._slot_bw_edits[slot] = {b: new_bands[b][1] for b in astroeq.BANDWIDTH_BANDS}
+        self._slot_pending[slot] = {1, 2, 3, 4, 5}
         # Only this slot changed on the device: a global reload would drop the
         # other slots' unsynced edits and forget the device's active slot.
+        self._refresh_combos(select={slot: name})
         self._rematch()
         self._show_new_values(name, skip=slot)
         QApplication.restoreOverrideCursor()

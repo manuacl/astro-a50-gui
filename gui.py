@@ -890,6 +890,7 @@ class A50Window(QMainWindow):
                 self.eq.push_pending_to_device()
                 self._active_eq_settles_at = time.monotonic() + self.ACTIVE_EQ_SETTLE_S
                 self.device.save_values()
+            self.eq.library_saved()
             self._synced = self._controls()
             self.statusBar().showMessage(t("msg_saved"), 3000)
         except Exception as e:

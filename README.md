@@ -148,17 +148,21 @@ a JSON library on disk; only their *content* gets pushed to a slot.
   bands turn orange, play at once and are saved on the next sync, like a
   dragged bar.
 - **Sauvegarder**: update the current user preset in place (only enabled when
-  the slot points at a user preset *and* has modified bars). Also writes the
-  new state to the device immediately.
+  the slot points at a user preset *and* has modified bars). The headset
+  plays it at once; the next sync saves it on the base.
 - **Créer un préréglage**: prompt for a new name and store the current bands
-  as a new user template, push to device, save.
+  as a new user template; the headset plays it, the next sync saves it. Neither
+  button calls `save_values()`: it would also save every other change live
+  mode played.
 - **Synchroniser le dispositif** (action bar): saves what the headset plays.
   It writes what live mode hasn't played yet, the **visible state** of every
   pending slot (the bargraph values, edits and all) and the active-slot radio,
   then calls `save_values()` so it persists across reboots. Turns orange when
   there is anything unsaved.
 - **Actualiser** (action bar): with unsaved changes, puts the saved values
-  back on the headset first, as power-cycling it would, then reloads.
+  back on the headset first, as power-cycling it would, then reloads. User
+  presets created or redefined since the last sync go back too: a preset
+  created is removed, one redefined takes its previous definition.
 
 ### Live mode
 
@@ -240,8 +244,8 @@ Covers:
   values and pendings all bands, combo back to device template clears
   pending)
 - `_persist_and_push` save/create flow: user preset added or overwritten,
-  one `_save_user_templates` call, device receives name/gain/5 bands/
-  `save_values`, slot state reset, the bandwidths the slot shows (shelf
+  one `_save_user_templates` call, device plays name/gain/5 bands without
+  `save_values`, slot left for Sync, the bandwidths the slot shows (shelf
   bands 1 and 5 forced to 0)
 - Advanced EQ settings: the dialog uses eh-fifty's limits and gives back
   what it showed when nothing is touched (exact raw bandwidths kept, values
