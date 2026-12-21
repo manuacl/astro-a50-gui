@@ -606,9 +606,10 @@ class EqTemplatesWidget(QGroupBox):
             gain, new_bands = state["gain"], state["bands"]
             # Device first: a write it refuses leaves library, disk and combos
             # untouched instead of holding a preset that can never be pushed.
+            # Played, not saved: save_values() would also save every change
+            # live mode played elsewhere, behind Sync's back. Sync saves it.
             with self._device_lock:
                 self._write_slot(slot, state)
-                self.device.save_values()
             self._slot_live[slot] = state
         except Exception as e:
             QApplication.restoreOverrideCursor()
@@ -617,11 +618,14 @@ class EqTemplatesWidget(QGroupBox):
             QMessageBox.warning(self, t("err_title"),
                                 t("err_template_apply", error=repr(e) if not str(e) else e))
             return
-        self._slot_device[slot] = {"name": name, "gain": gain, "bands": new_bands}
-        self._slot_pending[slot].clear()
         self._user_templates[name] = {"gain": list(gain), "bands": new_bands}
+        # The slot shows the preset, unsaved on the base until Sync, like a
+        # preset picked in its combo.
+        self._slot_bw_edits[slot] = {b: new_bands[b][1] for b in astroeq.BANDWIDTH_BANDS}
+        self._slot_pending[slot] = {1, 2, 3, 4, 5}
         # Only this slot changed on the device: a global reload would drop the
         # other slots' unsynced edits and forget the device's active slot.
+        self._refresh_combos(select={slot: name})
         self._rematch()
         self._show_new_values(name, skip=slot)
         QApplication.restoreOverrideCursor()

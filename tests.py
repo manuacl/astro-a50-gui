@@ -1147,8 +1147,20 @@ class EqWidgetPersistAndPushTest(unittest.TestCase):
         widget._slot_bands[1][2] = (widget._slot_bands[1][2][0], 4)
         return widget
 
-    def test_create_new_user_preset_saves_pushes_and_clears_pending(self):
+    @staticmethod
+    def _select_like_qt(widget):
+        """_refresh_combos as Qt does it for these tests: list and select."""
+        def refresh(select):
+            for s, name in select.items():
+                combo = widget.template_combos[s]
+                if combo.findData(name) < 0:
+                    combo.addItem(None, name, name)
+                combo.setCurrentIndex(combo.findData(name))
+        widget._refresh_combos = refresh
+
+    def test_create_new_user_preset_plays_it_and_leaves_it_to_sync(self):
         widget = self._make()
+        self._select_like_qt(widget)
         btn = mock.MagicMock()
         with mock.patch("eq_widget.QApplication"), \
              mock.patch("eq_widget._save_user_templates") as save:
@@ -1160,14 +1172,17 @@ class EqWidgetPersistAndPushTest(unittest.TestCase):
         self.assertIn("NewMix", widget._user_templates)
         self.assertEqual(widget._user_templates["NewMix"]["gain"][2], 4)
         save.assert_called_once_with(widget._user_templates)
-        # Device received name + gain + 5 bands + save_values.
+        # Played on the slot (name + gain + 5 bands), not saved: save_values()
+        # would also save what live mode played elsewhere.
         widget.device.set_eq_preset_name.assert_called_once_with(1, "NewMix")
         widget.device.set_eq_preset_gain.assert_called_once()
         self.assertEqual(widget.device.set_eq_preset_freq_and_bw.call_count, 5)
-        widget.device.save_values.assert_called_once()
-        # State reset for that slot.
-        self.assertEqual(widget._device_templates[1], "NewMix")
-        self.assertEqual(widget._slot_pending[1], set())
+        widget.device.save_values.assert_not_called()
+        # The slot shows the preset, played, and Sync saves it.
+        self.assertEqual(widget.template_combos[1].currentData(), "NewMix")
+        self.assertEqual(widget._slot_modified[1], set())
+        self.assertTrue(widget.has_pending())
+        self.assertFalse(widget.has_live_changes())
 
     def test_update_existing_user_preset_overwrites_in_place(self):
         existing = {"gain": [0, 0, 0, 0, 0],
@@ -1184,8 +1199,10 @@ class EqWidgetPersistAndPushTest(unittest.TestCase):
         self.assertEqual(widget._user_templates["MyMix"]["gain"][2], 4)
         save.assert_called_once()
         widget.device.set_eq_preset_name.assert_called_once_with(1, "MyMix")
-        widget.device.save_values.assert_called_once()
-        self.assertEqual(widget._device_templates[1], "MyMix")
+        widget.device.save_values.assert_not_called()
+        self.assertEqual(widget.template_combos[1].currentData(), "MyMix")
+        self.assertTrue(widget.has_pending())
+        self.assertFalse(widget.has_live_changes())
 
     def test_persist_and_push_uses_prev_template_bandwidths(self):
         widget = self._make(combo_data="PRO")
@@ -2467,15 +2484,16 @@ class SweepRegressionTest(unittest.TestCase):
 
     def test_failed_library_write_after_create_keeps_device_state(self):
         widget = EqWidgetPersistAndPushTest._make(self)
+        EqWidgetPersistAndPushTest._select_like_qt(widget)
         btn = mock.MagicMock()
         with (mock.patch("eq_widget.QApplication"), mock.patch("eq_widget.QMessageBox") as box,
               mock.patch("eq_widget._save_user_templates", side_effect=OSError("ro"))):
             widget._persist_and_push(1, "NewMix", is_new=True, btn=btn,
                                      busy_key="btn_apply_busy", idle_key="btn_apply")
-        self.assertEqual(widget._device_templates[1], "NewMix")
+        self.assertEqual(widget.template_combos[1].currentData(), "NewMix")
         btn.setText.assert_called_with(gui.t("btn_apply"))
         box.warning.assert_called_once()
-        self.assertEqual(widget._slot_pending[1], set())
+        self.assertFalse(widget.has_live_changes())  # the device plays it
 
     def test_save_of_a_preset_shown_in_another_slot_pends_that_slot(self):
         media = templates._EQ_TEMPLATES["MEDIA"]
