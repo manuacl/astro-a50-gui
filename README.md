@@ -160,7 +160,9 @@ a JSON library on disk; only their *content* gets pushed to a slot.
   then calls `save_values()` so it persists across reboots. Turns orange when
   there is anything unsaved.
 - **Actualiser** (action bar): with unsaved changes, puts the saved values
-  back on the headset first, as power-cycling it would, then reloads.
+  back on the headset first, as power-cycling it would, then reloads. User
+  presets created or redefined since the last sync go back too: a preset
+  created is removed, one redefined takes its previous definition.
 
 ### Live mode
 

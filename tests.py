@@ -322,6 +322,7 @@ class EqWidgetHasPendingTest(unittest.TestCase):
         device_active: int | None = 1,
     ):
         widget = EqTemplatesWidget.__new__(EqTemplatesWidget)
+        widget._library_backup = {}
         widget._slot_bw_edits = {1: {}, 2: {}, 3: {}}
         widget._slot_device = {1: None, 2: None, 3: None}
         widget._slot_live = {1: None, 2: None, 3: None}
@@ -357,6 +358,7 @@ class EqWidgetHasPendingTest(unittest.TestCase):
 class EqWidgetMatchTemplateTest(unittest.TestCase):
     def _make(self, user_templates: dict | None = None):
         widget = EqTemplatesWidget.__new__(EqTemplatesWidget)
+        widget._library_backup = {}
         widget._slot_bw_edits = {1: {}, 2: {}, 3: {}}
         widget._slot_device = {1: None, 2: None, 3: None}
         widget._slot_live = {1: None, 2: None, 3: None}
@@ -511,6 +513,7 @@ class EqWidgetPushPendingTest(unittest.TestCase):
         device_active: int | None = 1,
     ):
         widget = EqTemplatesWidget.__new__(EqTemplatesWidget)
+        widget._library_backup = {}
         widget._slot_bw_edits = {1: {}, 2: {}, 3: {}}
         widget._slot_device = {1: None, 2: None, 3: None}
         widget._slot_live = {1: None, 2: None, 3: None}
@@ -691,6 +694,7 @@ def _reload_widget(device_data: dict[int, dict | None], *, user_templates: dict 
     `played`: slots the headset plays unsaved, else it plays what is saved."""
     played = played or {}
     widget = EqTemplatesWidget.__new__(EqTemplatesWidget)
+    widget._library_backup = {}
     widget._slot_bw_edits = {1: {}, 2: {}, 3: {}}
     widget._slot_device = {1: None, 2: None, 3: None}
     widget._slot_live = {1: None, 2: None, 3: None}
@@ -1022,6 +1026,7 @@ class EqWidgetHandlersTest(unittest.TestCase):
               user_templates: dict | None = None):
         media = templates._EQ_TEMPLATES["MEDIA"]
         widget = EqTemplatesWidget.__new__(EqTemplatesWidget)
+        widget._library_backup = {}
         widget._slot_bw_edits = {1: {}, 2: {}, 3: {}}
         widget._slot_device = {1: None, 2: None, 3: None}
         widget._slot_live = {1: None, 2: None, 3: None}
@@ -1113,6 +1118,7 @@ class EqWidgetPersistAndPushTest(unittest.TestCase):
         import threading as _threading
         media = templates._EQ_TEMPLATES["MEDIA"]
         widget = EqTemplatesWidget.__new__(EqTemplatesWidget)
+        widget._library_backup = {}
         widget._slot_bw_edits = {1: {}, 2: {}, 3: {}}
         widget._slot_device = {1: None, 2: None, 3: None}
         widget._slot_live = {1: None, 2: None, 3: None}
@@ -1203,6 +1209,36 @@ class EqWidgetPersistAndPushTest(unittest.TestCase):
         self.assertEqual(widget.template_combos[1].currentData(), "MyMix")
         self.assertTrue(widget.has_pending())
         self.assertFalse(widget.has_live_changes())
+
+    def _save_then_refresh(self, widget, name, *, is_new, synced=False):
+        with mock.patch("eq_widget.QApplication"), mock.patch("eq_widget._save_user_templates"):
+            widget._persist_and_push(1, name, is_new=is_new, btn=mock.MagicMock(),
+                                     busy_key="b", idle_key="i")
+        if synced:
+            widget.library_saved()
+        with mock.patch("eq_widget._save_user_templates") as save:
+            widget.restore_saved_under_lock()
+        return save
+
+    def test_refresh_puts_back_a_preset_redefined_since_sync(self):
+        existing = {"gain": [0, 0, 0, 0, 0],
+                    "bands": dict(templates._EQ_TEMPLATES["MEDIA"]["bands"])}
+        widget = self._make(user_templates={"MyMix": dict(existing)}, combo_data="MyMix")
+        save = self._save_then_refresh(widget, "MyMix", is_new=False)
+        # The base goes back to the old MyMix: the library does too.
+        self.assertEqual(widget._user_templates["MyMix"], existing)
+        save.assert_called_once_with(widget._user_templates)
+
+    def test_refresh_drops_a_preset_created_since_sync(self):
+        widget = self._make()
+        self._save_then_refresh(widget, "NewMix", is_new=True)
+        self.assertNotIn("NewMix", widget._user_templates)
+
+    def test_sync_keeps_the_presets_saved_before_it(self):
+        widget = self._make()
+        save = self._save_then_refresh(widget, "NewMix", is_new=True, synced=True)
+        self.assertIn("NewMix", widget._user_templates)
+        save.assert_not_called()
 
     def test_persist_and_push_uses_prev_template_bandwidths(self):
         widget = self._make(combo_data="PRO")
@@ -1838,6 +1874,7 @@ class EqWidgetImportExportTest(unittest.TestCase):
 
     def _make(self):
         widget = EqTemplatesWidget.__new__(EqTemplatesWidget)
+        widget._library_backup = {}
         widget._slot_bw_edits = {1: {}, 2: {}, 3: {}}
         widget._user_templates = {}
         for name in ("_rematch", "_refresh_meter", "_update_apply_enabled",
@@ -2804,6 +2841,7 @@ class FollowHeadsetTest(unittest.TestCase):
 
     def _eq(self, selected=1, device_active=1):
         widget = EqTemplatesWidget.__new__(EqTemplatesWidget)
+        widget._library_backup = {}
         widget._loading = False
         widget._selected_slot = selected
         widget._device_active_eq = device_active
@@ -2926,6 +2964,7 @@ class LiveModeTest(unittest.TestCase):
             gui.A50Window._on_save(window)
         window.device.set_alert_volume.assert_called_once_with(60)
         window.device.save_values.assert_called_once_with()
+        window.eq.library_saved.assert_called_once_with()  # Refresh keeps the presets
         self.assertEqual(window._synced, {"alert": 60})
 
     def test_refresh_puts_the_saved_values_back_first(self):
@@ -3014,6 +3053,7 @@ class LiveModeTest(unittest.TestCase):
 
     def _eq(self, live, shown, saved, selected=1, live_active=1, saved_active=1):
         widget = EqTemplatesWidget.__new__(EqTemplatesWidget)
+        widget._library_backup = {}
         widget.template_combos = {1: None, 2: None, 3: None}
         widget._slot_live = dict(live)
         widget._shown_state = lambda slot: shown[slot]
