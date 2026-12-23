@@ -110,7 +110,7 @@ The application is split into focused modules:
 | `process_lock.py`    | Single-instance helper (`/proc` scan, kill stale GUIs)        |
 | `status_worker.py`   | `QObject` worker polling status, balance, EQ on a `QThread`   |
 | `device_handle.py`   | Reopenable handle on the base, shared by all of the above     |
-| `base_info_dialog.py`| Formats the "Informations base" dialog content                |
+| `base_info_dialog.py`| Formats the "Information" dialog content                      |
 | `menu_install.py`    | KDE menu entry install / remove (.desktop file)               |
 
 ### Threading model
@@ -128,7 +128,7 @@ firmware-info dialog).
 
 The headset stores 3 slots, each with a `{name, gain[5], (freq, bw)[5]}`
 record. Names of builtin templates are app-side fiction (in `_EQ_TEMPLATES`)
-but get written verbatim into the slot's `name` field when synced — that's
+but get written verbatim into the slot's `name` field when the slot is written — that's
 how `_match_template` recognises a slot at reload time. User presets live in
 a JSON library on disk; only their *content* gets pushed to a slot.
 
@@ -145,13 +145,13 @@ a JSON library on disk; only their *content* gets pushed to a slot.
   values. Enabled only when bars are modified.
 - **Advanced…**: set each band's centre frequency (80-15000 Hz) and,
   for bands 2-4, its bandwidth (0.1-3.0; bands 1 and 5 are shelves). Changed
-  bands turn orange, play at once and are saved on the next sync, like a
-  dragged bar.
+  bands turn orange, play at once and are saved on the next **Save**
+  (action bar), like a dragged bar.
 - **Save** (EQ panel): update the current user preset in place (only enabled when
   the slot points at a user preset *and* has modified bars). The headset
-  plays it at once; the next sync saves it on the base.
+  plays it at once; **Save** (action bar) saves it on the base.
 - **Create preset**: prompt for a new name and store the current bands
-  as a new user template; the headset plays it, the next sync saves it. Neither
+  as a new user template; the headset plays it, **Save** (action bar) saves it. Neither
   button calls `save_values()`: it would also save every other change live
   mode played.
 - **Save** (action bar): saves what the headset plays.
@@ -162,7 +162,7 @@ a JSON library on disk; only their *content* gets pushed to a slot.
 - **Refresh** (action bar), labelled **Discard changes** while
   anything is unsaved: with unsaved changes, puts the saved values
   back on the headset first, as power-cycling it would, then reloads. User
-  presets created or redefined since the last sync go back too: a preset
+  presets created or redefined since the last save go back too: a preset
   created is removed, one redefined takes its previous definition.
 
 ### Live mode
@@ -170,19 +170,19 @@ a JSON library on disk; only their *content* gets pushed to a slot.
 Each change is written to the headset without `save_values()`, so it plays at
 once and a power-off brings back what was saved. A control has to be still
 for 150 ms before it plays, so a drag doesn't flood the base; EQ edits are
-checked on every status poll and played the same way. Sync compares with the
+checked on every status poll and played the same way. **Save** compares with the
 values saved on the base (`saved=True` reads), so a change played before a
 restart still shows as unsaved, EQ slots included. Only the active EQ slot has
 no saved read: a slot made active and left unsaved before a restart shows as
 saved.
 
-### Sync semantics for modified presets
+### Saving modified presets
 
-- **Modified user preset → sync**: the user preset is overwritten locally
-  with the visible bands (so the library entry tracks what you sync), then
+- **Modified user preset → Save (action bar)**: the user preset is overwritten locally
+  with the visible bands (so the library entry tracks what you save), then
   pushed to the slot under its name. No prompt. The orange "modified"
   indication clears because the saved definition now matches what's shown.
-- **Modified builtin → sync**: pushed as-is to the slot — `name` on the
+- **Modified builtin → Save (action bar)**: pushed as-is to the slot — `name` on the
   device stays as the builtin name ("MEDIA", "PRO"…), bands are the edited
   ones. The builtin library is *never* overwritten. At the next reload,
   `_match_template` won't match (gain differs), the combo falls back on the
@@ -235,7 +235,7 @@ Covers:
   template values, no-pending skips, active-slot-only push, batched disk
   save for multiple user presets
 - `EqTemplatesWidget.reload_under_lock()` regressions: modified-builtin
-  reload leaves `_slot_pending` empty (root cause of the "Synchronisé"
+  reload leaves `_slot_pending` empty (root cause of the "Saved"
   button never flipping to dirty); combo signals are blocked around
   `setCurrentIndex` during reload; clean reload matches templates with
   no orange flag
@@ -246,11 +246,11 @@ Covers:
   pending)
 - `_persist_and_push` save/create flow: user preset added or overwritten,
   one `_save_user_templates` call, device plays name/gain/5 bands without
-  `save_values`, slot left for Sync, the bandwidths the slot shows (shelf
+  `save_values`, slot left for Save, the bandwidths the slot shows (shelf
   bands 1 and 5 forced to 0)
 - Advanced EQ settings: the dialog uses eh-fifty's limits and gives back
   what it showed when nothing is touched (exact raw bandwidths kept, values
-  out of range included); changed bands are pending, marked and synced;
+  out of range included); changed bands are pending, marked and saved;
   bandwidths the base holds are kept, by the dialog, a gain drag and Create
   preset alike; Reset, a reload, and a reload while the dialog is open drop
   them
