@@ -20,8 +20,8 @@ built on top of the [eh-fifty](https://github.com/tdryer/eh-fifty) library.
   - Delete via the trash icon next to the combo
   - Persisted to `$XDG_CONFIG_HOME/astro-a50-gui/user-templates.json`
 - **Live mode**, like Astro Command Center: every change plays on the headset
-  at once; **Enregistrer** saves it so it survives a power-off
-  (the button is orange while there are unsaved changes), and **Rafraîchir**
+  at once; **Save** saves it so it survives a power-off
+  (the button is orange while there are unsaved changes), and **Refresh**
   puts the saved values back.
 - KDE menu entry installation
 - Base station / headset firmware info dialog
@@ -88,9 +88,9 @@ sudo udevadm trigger --action=change --attr-match=idVendor=9886 --attr-match=idP
 .venv/bin/python gui.py
 ```
 
-Or install a KDE menu entry from inside the GUI: **Outils → Installer dans le
-menu KDE**. The package ships its own entry, so run from the package the GUI
-only offers **Retirer du menu KDE**, and only while an entry installed earlier
+Or install a KDE menu entry from inside the GUI: **Tools → Install in KDE
+menu**. The package ships its own entry, so run from the package the GUI
+only offers **Remove from KDE menu**, and only while an entry installed earlier
 from a checkout still hides the package's.
 
 ## Architecture
@@ -134,32 +134,32 @@ a JSON library on disk; only their *content* gets pushed to a slot.
 
 - **Radio buttons** (EQ 1/2/3) select which slot the bargraph displays. The
   headset plays it at once; it becomes the saved *active* preset on the next
-  **Enregistrer**.
+  **Save** (action bar).
 - **Combo box** assigns a template to a slot. Builtins are immutable
   (headset icon). User presets show a star icon and a trash button which is
   invisible (opacity 0) on builtins.
 - **Drag** a bar vertically in the bargraph to change a band's gain. Modified
   bars turn orange. Bandwidths the base holds (set in Command Center, say)
   are kept; picking a template or Reset brings back the template's.
-- **Réinitialiser**: discard local edits, reload the template's original
+- **Reset**: discard local edits, reload the template's original
   values. Enabled only when bars are modified.
-- **Avancé…**: set each band's centre frequency (80-15000 Hz) and,
+- **Advanced…**: set each band's centre frequency (80-15000 Hz) and,
   for bands 2-4, its bandwidth (0.1-3.0; bands 1 and 5 are shelves). Changed
   bands turn orange, play at once and are saved on the next sync, like a
   dragged bar.
-- **Sauvegarder**: update the current user preset in place (only enabled when
+- **Save** (EQ panel): update the current user preset in place (only enabled when
   the slot points at a user preset *and* has modified bars). The headset
   plays it at once; the next sync saves it on the base.
-- **Créer un préréglage**: prompt for a new name and store the current bands
+- **Create preset**: prompt for a new name and store the current bands
   as a new user template; the headset plays it, the next sync saves it. Neither
   button calls `save_values()`: it would also save every other change live
   mode played.
-- **Enregistrer** (action bar): saves what the headset plays.
+- **Save** (action bar): saves what the headset plays.
   It writes what live mode hasn't played yet, the **visible state** of every
   pending slot (the bargraph values, edits and all) and the active-slot radio,
   then calls `save_values()` so it persists across reboots. Turns orange when
   there is anything unsaved.
-- **Rafraîchir** (action bar), labelled **Annuler les changements** while
+- **Refresh** (action bar), labelled **Discard changes** while
   anything is unsaved: with unsaved changes, puts the saved values
   back on the headset first, as power-cycling it would, then reloads. User
   presets created or redefined since the last sync go back too: a preset
@@ -187,7 +187,7 @@ saved.
   ones. The builtin library is *never* overwritten. At the next reload,
   `_match_template` won't match (gain differs), the combo falls back on the
   builtin name and the off-template bars stay orange. To name and reuse
-  that state, click **Créer un préréglage**.
+  that state, click **Create preset**.
 
 ## Files
 
